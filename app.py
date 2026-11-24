@@ -67,6 +67,13 @@ class SnapCoach_UI(QtWidgets.QMainWindow):
         pygame.mixer.init()
         self.sound = pygame.mixer.Sound("beep-01a.wav")
 
+        ### Padding thickness above force plate surface (meters)
+        # Bertec manual (p.25): h = thickness of any material covering the
+        # force plate, used in full CoP formula:
+        #   xp = (-h·Fx - My) / Fz,  yp = (-h·Fy + Mx) / Fz
+        # Two layers of 12.5 mm each (different materials) = 25 mm total
+        self.h_pad = 0.050  # m (50 mm) — two layers of 25 mm each
+
         ### GPIO configuration for the optocouplers
         self.PIN_LINKS = 23         # 23 is left (blue)
         self.PIN_RECHTS = 24        # 24 is right (orange)
@@ -168,6 +175,12 @@ class SnapCoach_UI(QtWidgets.QMainWindow):
         self.pw_rechts_cop.setLabel('bottom', 'CoP_x', units='mm', **label_style)
         self.pw_rechts_cop.setTitle("Right Hand - CoP Trajectory", color="k", size="12pt")
 
+        # Center both CoP plots side by side (no gap — "pegadas")
+        # Two plots of w=571 each → total=1142px, display=1280px
+        # Symmetric margin: (1280 - 1142) / 2 ≈ 69px
+        self.plot_links_cop.setGeometry(69, 50, 571, 291)
+        self.plot_rechts_cop.setGeometry(640, 50, 571, 291)
+
         ### Reconfigure CoP table for expanded metrics (overrides UI file settings)
         self.tabelle_cop.clear()
         self.tabelle_cop.setRowCount(7)
@@ -179,6 +192,29 @@ class SnapCoach_UI(QtWidgets.QMainWindow):
         # Make headers bold
         for i in range(3):
             item = self.tabelle_cop.horizontalHeaderItem(i)
+            if item:
+                font = item.font()
+                font.setBold(True)
+                item.setFont(font)
+
+        ### Reconfigure reaction tables to include force impulse columns
+        # tabelle_reaktion_li_re: add Impulse 0–1s and Total Impulse columns
+        self.tabelle_reaktion_li_re.setColumnCount(3)
+        self.tabelle_reaktion_li_re.setHorizontalHeaderLabels(
+            ["Movement Time (s)", "Impulse 0–1s (N·s)", "Total Impulse (N·s)"])
+        for i in range(3):
+            item = self.tabelle_reaktion_li_re.horizontalHeaderItem(i)
+            if item:
+                font = item.font()
+                font.setBold(True)
+                item.setFont(font)
+
+        # tabelle_reaktion_durchschnitt: add Impulse 0–1s and Total Impulse columns
+        self.tabelle_reaktion_durchschnitt.setColumnCount(3)
+        self.tabelle_reaktion_durchschnitt.setHorizontalHeaderLabels(
+            ["Movement Time (s)", "Impulse 0–1s (N·s)", "Total Impulse (N·s)"])
+        for i in range(3):
+            item = self.tabelle_reaktion_durchschnitt.horizontalHeaderItem(i)
             if item:
                 font = item.font()
                 font.setBold(True)
@@ -481,13 +517,61 @@ class SnapCoach_UI(QtWidgets.QMainWindow):
         # Row 1: Metadata column labels
         meta_names = ("Athlete_ID,Trial_Number,Duration,Sampling_Frequency,Trigger_Type,"
                       "Auto-Zero_Before_Measurement,Movement_Time_Left(s),Movement_Time_Right(s),"
+                      "L_Impulse_0to1s(Ns),L_Impulse_Total(Ns),L_Contact_Duration(s),"
+                      "R_Impulse_0to1s(Ns),R_Impulse_Total(Ns),R_Contact_Duration(s),"
                       "L_CoP_StdDev_X(mm),L_CoP_StdDev_Y(mm),L_CoP_Mean_X(mm),L_CoP_Mean_Y(mm),"
                       "L_CoP_Range_X(mm),L_CoP_Range_Y(mm),L_CoP_Ellipse95(mm2),"
                       "R_CoP_StdDev_X(mm),R_CoP_StdDev_Y(mm),R_CoP_Mean_X(mm),R_CoP_Mean_Y(mm),"
                       "R_CoP_Range_X(mm),R_CoP_Range_Y(mm),R_CoP_Ellipse95(mm2)")
 
-        # Row 2: Actual values (comma-separated) — CoP summary metrics added after save calc
-        meta_values_base = f"{messart},{versuchsnummer},{dauer},{sampling_frequenz},{trigger_art},{auto_zero_status},{val_links},{val_rechts}"
+        # =========================================================================
+        # 1b. CALCULATE FORCE IMPULSE FOR CSV HEADER
+        # =========================================================================
+        fz_threshold_csv = 15.0  # N
+        data_slice_imp = data_phys[:frames_written, :]
+        zeit_imp = data_slice_imp[:, 0]
+        sampling_rate_csv = self.par_frequenz.value()
+        samples_1s_csv = int(sampling_rate_csv)
+
+        # Left hand impulse (Fz = col 3)
+        l_fz_imp_csv = data_slice_imp[:, 3]
+        l_contact_csv = np.where(l_fz_imp_csv > fz_threshold_csv)[0]
+        if len(l_contact_csv) > 0:
+            l_on = l_contact_csv[0]
+            l_off = l_contact_csv[-1]
+            l_end1s = min(l_on + samples_1s_csv, l_off + 1, len(l_fz_imp_csv))
+            l_imp_1s_csv = np.trapz(l_fz_imp_csv[l_on:l_end1s], zeit_imp[l_on:l_end1s])
+            l_imp_total_csv = np.trapz(l_fz_imp_csv[l_on:l_off + 1], zeit_imp[l_on:l_off + 1])
+            l_contact_dur_csv = zeit_imp[l_off] - zeit_imp[l_on]
+        else:
+            l_imp_1s_csv = np.nan
+            l_imp_total_csv = np.nan
+            l_contact_dur_csv = np.nan
+
+        # Right hand impulse (Fz = col 9)
+        r_fz_imp_csv = data_slice_imp[:, 9]
+        r_contact_csv = np.where(r_fz_imp_csv > fz_threshold_csv)[0]
+        if len(r_contact_csv) > 0:
+            r_on = r_contact_csv[0]
+            r_off = r_contact_csv[-1]
+            r_end1s = min(r_on + samples_1s_csv, r_off + 1, len(r_fz_imp_csv))
+            r_imp_1s_csv = np.trapz(r_fz_imp_csv[r_on:r_end1s], zeit_imp[r_on:r_end1s])
+            r_imp_total_csv = np.trapz(r_fz_imp_csv[r_on:r_off + 1], zeit_imp[r_on:r_off + 1])
+            r_contact_dur_csv = zeit_imp[r_off] - zeit_imp[r_on]
+        else:
+            r_imp_1s_csv = np.nan
+            r_imp_total_csv = np.nan
+            r_contact_dur_csv = np.nan
+
+        # Format impulse values for CSV
+        def _fmt_csv(v):
+            return f"{v:.3f}" if not np.isnan(v) else "NaN"
+
+        impulse_vals = (f"{_fmt_csv(l_imp_1s_csv)},{_fmt_csv(l_imp_total_csv)},{_fmt_csv(l_contact_dur_csv)},"
+                        f"{_fmt_csv(r_imp_1s_csv)},{_fmt_csv(r_imp_total_csv)},{_fmt_csv(r_contact_dur_csv)}")
+
+        # Row 2: Actual values (comma-separated) — Impulse + CoP summary metrics added after save calc
+        meta_values_base = f"{messart},{versuchsnummer},{dauer},{sampling_frequenz},{trigger_art},{auto_zero_status},{val_links},{val_rechts},{impulse_vals}"
         
         # Row 3: Column names for the 13 data channels + 4 CoP columns
         header_list = [
@@ -503,29 +587,34 @@ class SnapCoach_UI(QtWidgets.QMainWindow):
         # =========================================================================
         # 3. CALCULATE CoP PER SAMPLE FOR EXPORT
         # =========================================================================
-        # CoP_x = -My / Fz, CoP_y = Mx / Fz (Bertec convention), converted to mm
+        # Full Bertec CoP (manual p.25): xp=(-h·Fx-My)/Fz, yp=(-h·Fy+Mx)/Fz, converted to mm
         fz_threshold = 15.0  # N — same as movement time detection
         data_slice = data_phys[:frames_written, :]
 
-        # Left hand: Fz=col3, Mx=col4, My=col5
+        # Left hand: Fx=col1, Fy=col2, Fz=col3, Mx=col4, My=col5
+        l_fx_csv = data_slice[:, 1]
+        l_fy_csv = data_slice[:, 2]
         l_fz_csv = data_slice[:, 3]
         l_mx_csv = data_slice[:, 4]
         l_my_csv = data_slice[:, 5]
         l_valid_csv = np.abs(l_fz_csv) > fz_threshold
         l_cop_x_csv = np.full(frames_written, np.nan)
         l_cop_y_csv = np.full(frames_written, np.nan)
-        l_cop_x_csv[l_valid_csv] = (-l_my_csv[l_valid_csv] / l_fz_csv[l_valid_csv]) * 1000.0
-        l_cop_y_csv[l_valid_csv] = ( l_mx_csv[l_valid_csv] / l_fz_csv[l_valid_csv]) * 1000.0
+        # Full Bertec CoP formula (manual p.25): includes padding thickness h
+        l_cop_x_csv[l_valid_csv] = ((-self.h_pad * l_fx_csv[l_valid_csv] - l_my_csv[l_valid_csv]) / l_fz_csv[l_valid_csv]) * 1000.0
+        l_cop_y_csv[l_valid_csv] = ((-self.h_pad * l_fy_csv[l_valid_csv] + l_mx_csv[l_valid_csv]) / l_fz_csv[l_valid_csv]) * 1000.0
 
-        # Right hand: Fz=col9, Mx=col10, My=col11
+        # Right hand: Fx=col7, Fy=col8, Fz=col9, Mx=col10, My=col11
+        r_fx_csv = data_slice[:, 7]
+        r_fy_csv = data_slice[:, 8]
         r_fz_csv = data_slice[:, 9]
         r_mx_csv = data_slice[:, 10]
         r_my_csv = data_slice[:, 11]
         r_valid_csv = np.abs(r_fz_csv) > fz_threshold
         r_cop_x_csv = np.full(frames_written, np.nan)
         r_cop_y_csv = np.full(frames_written, np.nan)
-        r_cop_x_csv[r_valid_csv] = (-r_my_csv[r_valid_csv] / r_fz_csv[r_valid_csv]) * 1000.0
-        r_cop_y_csv[r_valid_csv] = ( r_mx_csv[r_valid_csv] / r_fz_csv[r_valid_csv]) * 1000.0
+        r_cop_x_csv[r_valid_csv] = ((-self.h_pad * r_fx_csv[r_valid_csv] - r_my_csv[r_valid_csv]) / r_fz_csv[r_valid_csv]) * 1000.0
+        r_cop_y_csv[r_valid_csv] = ((-self.h_pad * r_fy_csv[r_valid_csv] + r_mx_csv[r_valid_csv]) / r_fz_csv[r_valid_csv]) * 1000.0
 
         # Append CoP columns to data for export
         cop_columns = np.column_stack([l_cop_x_csv, l_cop_y_csv, r_cop_x_csv, r_cop_y_csv])
@@ -784,53 +873,173 @@ class SnapCoach_UI(QtWidgets.QMainWindow):
             self.tabelle_reaktion_durchschnitt.setItem(0, 0, QtWidgets.QTableWidgetItem(text_durchschnitt))
             self.tabelle_reaktion_durchschnitt.setItem(1, 0, QtWidgets.QTableWidgetItem(text_differenz))
 
+            ### --- CALCULATE FORCE IMPULSE (∫Fz·dt) ---
+            # Two metrics per hand:
+            #   1) Impulse 0–1s: integral of Fz from contact onset to 1 second after onset
+            #   2) Total Impulse: integral of Fz over the entire contact duration
+            # Contact defined as Fz > fz_threshold (15 N), same as movement time
+            fz_threshold_impulse = 15.0  # N
+            zeit = data_phys[:, 0]
+            sampling_rate = self.par_frequenz.value()  # Hz (typically 1000)
+            samples_1s = int(sampling_rate)  # number of samples in 1 second
+
+            # --- Left hand impulse ---
+            l_fz_imp = data_phys[:, 3]
+            l_contact_idx = np.where(l_fz_imp > fz_threshold_impulse)[0]
+            if len(l_contact_idx) > 0:
+                l_onset = l_contact_idx[0]
+                l_offset = l_contact_idx[-1]
+                # Impulse 0–1s: from onset to min(onset + 1s, end of contact, end of data)
+                l_end_1s = min(l_onset + samples_1s, l_offset + 1, len(l_fz_imp))
+                l_impulse_1s = np.trapz(l_fz_imp[l_onset:l_end_1s], zeit[l_onset:l_end_1s])
+                # Total impulse: from onset to end of contact
+                l_impulse_total = np.trapz(l_fz_imp[l_onset:l_offset + 1], zeit[l_onset:l_offset + 1])
+                l_contact_duration = zeit[l_offset] - zeit[l_onset]
+            else:
+                l_impulse_1s = None
+                l_impulse_total = None
+                l_contact_duration = None
+
+            # --- Right hand impulse ---
+            r_fz_imp = data_phys[:, 9]
+            r_contact_idx = np.where(r_fz_imp > fz_threshold_impulse)[0]
+            if len(r_contact_idx) > 0:
+                r_onset = r_contact_idx[0]
+                r_offset = r_contact_idx[-1]
+                # Impulse 0–1s
+                r_end_1s = min(r_onset + samples_1s, r_offset + 1, len(r_fz_imp))
+                r_impulse_1s = np.trapz(r_fz_imp[r_onset:r_end_1s], zeit[r_onset:r_end_1s])
+                # Total impulse
+                r_impulse_total = np.trapz(r_fz_imp[r_onset:r_offset + 1], zeit[r_onset:r_offset + 1])
+                r_contact_duration = zeit[r_offset] - zeit[r_onset]
+            else:
+                r_impulse_1s = None
+                r_impulse_total = None
+                r_contact_duration = None
+
+            # --- FILL tabelle_reaktion_li_re: Impulse columns (col 1 and 2) ---
+            def fmt_impulse(val):
+                return f"{val:.1f}" if val is not None else "N/A"
+
+            # Left Hand (row 0): Impulse 0–1s and Total Impulse
+            self.tabelle_reaktion_li_re.setItem(0, 1, QtWidgets.QTableWidgetItem(fmt_impulse(l_impulse_1s)))
+            self.tabelle_reaktion_li_re.setItem(0, 2, QtWidgets.QTableWidgetItem(
+                f"{fmt_impulse(l_impulse_total)} ({l_contact_duration:.2f}s)" if l_impulse_total is not None else "N/A"))
+            # Right Hand (row 1): Impulse 0–1s and Total Impulse
+            self.tabelle_reaktion_li_re.setItem(1, 1, QtWidgets.QTableWidgetItem(fmt_impulse(r_impulse_1s)))
+            self.tabelle_reaktion_li_re.setItem(1, 2, QtWidgets.QTableWidgetItem(
+                f"{fmt_impulse(r_impulse_total)} ({r_contact_duration:.2f}s)" if r_impulse_total is not None else "N/A"))
+
+            # --- FILL tabelle_reaktion_durchschnitt: Impulse avg/diff (col 1 and 2) ---
+            if l_impulse_1s is not None and r_impulse_1s is not None:
+                avg_imp_1s = (l_impulse_1s + r_impulse_1s) / 2.0
+                diff_imp_1s = abs(l_impulse_1s - r_impulse_1s)
+                self.tabelle_reaktion_durchschnitt.setItem(0, 1, QtWidgets.QTableWidgetItem(f"{avg_imp_1s:.1f}"))
+                self.tabelle_reaktion_durchschnitt.setItem(1, 1, QtWidgets.QTableWidgetItem(f"{diff_imp_1s:.1f}"))
+            else:
+                self.tabelle_reaktion_durchschnitt.setItem(0, 1, QtWidgets.QTableWidgetItem("N/A"))
+                self.tabelle_reaktion_durchschnitt.setItem(1, 1, QtWidgets.QTableWidgetItem("N/A"))
+
+            if l_impulse_total is not None and r_impulse_total is not None:
+                avg_imp_total = (l_impulse_total + r_impulse_total) / 2.0
+                diff_imp_total = abs(l_impulse_total - r_impulse_total)
+                self.tabelle_reaktion_durchschnitt.setItem(0, 2, QtWidgets.QTableWidgetItem(f"{avg_imp_total:.1f}"))
+                self.tabelle_reaktion_durchschnitt.setItem(1, 2, QtWidgets.QTableWidgetItem(f"{diff_imp_total:.1f}"))
+            else:
+                self.tabelle_reaktion_durchschnitt.setItem(0, 2, QtWidgets.QTableWidgetItem("N/A"))
+                self.tabelle_reaktion_durchschnitt.setItem(1, 2, QtWidgets.QTableWidgetItem("N/A"))
+
             ### --- CALCULATE AND PLOT CoP ---
-            # CoP formulas for Bertec force plates:
-            # CoP_x = -My / Fz  (meters), CoP_y = Mx / Fz  (meters)
+            # Full Bertec CoP formulas (Force Plate Systems User Manual, p.25):
+            # CoP_x = (-h·Fx - My) / Fz,  CoP_y = (-h·Fy + Mx) / Fz
+            # where h = padding thickness above plate surface (self.h_pad, in meters)
             # Convert to mm by multiplying by 1000
             # Use Fz threshold to avoid division by near-zero values
             fz_threshold = 15.0  # N — same threshold as movement time detection
 
-            # Left hand: Fz=col3, Mx=col4, My=col5
+            # Left hand: Fx=col1, Fy=col2, Fz=col3, Mx=col4, My=col5
+            l_fx = data_phys[:, 1]
+            l_fy = data_phys[:, 2]
             l_fz = data_phys[:, 3]
             l_mx = data_phys[:, 4]
             l_my = data_phys[:, 5]
             l_valid = np.abs(l_fz) > fz_threshold
             l_cop_x = np.full(len(l_fz), np.nan)
             l_cop_y = np.full(len(l_fz), np.nan)
-            l_cop_x[l_valid] = (-l_my[l_valid] / l_fz[l_valid]) * 1000.0  # mm
-            l_cop_y[l_valid] = ( l_mx[l_valid] / l_fz[l_valid]) * 1000.0  # mm
+            # Full Bertec CoP formula (manual p.25): includes padding thickness h
+            l_cop_x[l_valid] = ((-self.h_pad * l_fx[l_valid] - l_my[l_valid]) / l_fz[l_valid]) * 1000.0  # mm
+            l_cop_y[l_valid] = ((-self.h_pad * l_fy[l_valid] + l_mx[l_valid]) / l_fz[l_valid]) * 1000.0  # mm
 
-            # Right hand: Fz=col9, Mx=col10, My=col11
+            # Right hand: Fx=col7, Fy=col8, Fz=col9, Mx=col10, My=col11
+            r_fx = data_phys[:, 7]
+            r_fy = data_phys[:, 8]
             r_fz = data_phys[:, 9]
             r_mx = data_phys[:, 10]
             r_my = data_phys[:, 11]
             r_valid = np.abs(r_fz) > fz_threshold
             r_cop_x = np.full(len(r_fz), np.nan)
             r_cop_y = np.full(len(r_fz), np.nan)
-            r_cop_x[r_valid] = (-r_my[r_valid] / r_fz[r_valid]) * 1000.0  # mm
-            r_cop_y[r_valid] = ( r_mx[r_valid] / r_fz[r_valid]) * 1000.0  # mm
+            r_cop_x[r_valid] = ((-self.h_pad * r_fx[r_valid] - r_my[r_valid]) / r_fz[r_valid]) * 1000.0  # mm
+            r_cop_y[r_valid] = ((-self.h_pad * r_fy[r_valid] + r_mx[r_valid]) / r_fz[r_valid]) * 1000.0  # mm
 
             # Clear previous CoP plots
             self.pw_links_cop.clear()
             self.pw_rechts_cop.clear()
 
             # Plot CoP trajectories (CoP_x vs CoP_y, not vs time)
-            pen_cop = pg.mkPen(color='#1f77b4', width=2)
+            # Blue for left hand, red for right hand
+            pen_cop_left  = pg.mkPen(color='#1f77b4', width=2)   # blue — left
+            pen_cop_right = pg.mkPen(color='#e74c3c', width=2)   # red  — right
+            brush_left  = pg.mkBrush(color='#1f77b4')            # blue — left
+            brush_right = pg.mkBrush(color='#e74c3c')            # red  — right
             # Filter out NaN for plotting
             l_mask = ~np.isnan(l_cop_x)
             r_mask = ~np.isnan(r_cop_x)
 
             if np.any(l_mask):
-                self.pw_links_cop.plot(l_cop_x[l_mask], l_cop_y[l_mask], pen=pen_cop, name="CoP")
+                self.pw_links_cop.plot(l_cop_x[l_mask], l_cop_y[l_mask], pen=pen_cop_left, name="CoP")
+                # Mark first valid CoP point (initial impact) with a small circle
+                first_l = np.argmax(l_mask)  # index of first True
+                self.pw_links_cop.plot(
+                    [l_cop_x[first_l]], [l_cop_y[first_l]],
+                    pen=None, symbol='o', symbolSize=10,
+                    symbolBrush=brush_left, symbolPen=None,
+                    name="Impact"
+                )
             if np.any(r_mask):
-                self.pw_rechts_cop.plot(r_cop_x[r_mask], r_cop_y[r_mask], pen=pen_cop, name="CoP")
+                self.pw_rechts_cop.plot(r_cop_x[r_mask], r_cop_y[r_mask], pen=pen_cop_right, name="CoP")
+                # Mark first valid CoP point (initial impact) with a small circle
+                first_r = np.argmax(r_mask)  # index of first True
+                self.pw_rechts_cop.plot(
+                    [r_cop_x[first_r]], [r_cop_y[first_r]],
+                    pen=None, symbol='o', symbolSize=10,
+                    symbolBrush=brush_right, symbolPen=None,
+                    name="Impact"
+                )
 
             # Set equal aspect ratio for trajectory plots
             self.pw_links_cop.setAspectLocked(True)
             self.pw_rechts_cop.setAspectLocked(True)
-            self.pw_links_cop.autoRange()
-            self.pw_rechts_cop.autoRange()
+
+            # --- TASK 2: Fixed axes to FP4060 plate dimensions ---
+            # FP4060: 400 × 600 mm → CoP_x: ±200 mm, CoP_y: ±300 mm
+            # Origin (0,0) at geometric center of each plate
+            for pw_cop in [self.pw_links_cop, self.pw_rechts_cop]:
+                pw_cop.setXRange(-200, 200, padding=0)
+                pw_cop.setYRange(-300, 300, padding=0)
+                pw_cop.enableAutoRange(False)
+                # Add plate boundary: light gray fill + dashed border
+                # Fill: use FillBetweenItem between top and bottom edges
+                top_edge = pg.PlotCurveItem(x=[-200, 200], y=[300, 300], pen=None)
+                bot_edge = pg.PlotCurveItem(x=[-200, 200], y=[-300, -300], pen=None)
+                plate_fill = pg.FillBetweenItem(top_edge, bot_edge, brush=pg.mkBrush(240, 240, 240, 80))
+                plate_fill.setZValue(-10)  # behind CoP data
+                pw_cop.addItem(plate_fill)
+                # Border: dashed gray rectangle
+                plate_rect_x = [-200, 200, 200, -200, -200]
+                plate_rect_y = [-300, -300, 300, 300, -300]
+                pen_plate = pg.mkPen(color='#888888', width=1.5, style=Qt.PenStyle.DashLine)
+                pw_cop.plot(plate_rect_x, plate_rect_y, pen=pen_plate, name="Plate")
 
             ### --- FILL CoP TABLE (7 rows × 3 columns) ---
             # Rows: Std Dev X, Std Dev Y, Mean X, Mean Y, Range X, Range Y, Ellipse Area
