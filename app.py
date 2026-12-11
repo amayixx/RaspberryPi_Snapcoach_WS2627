@@ -11,6 +11,7 @@ from daqhats import hat_list, HatIDs, mcc128, AnalogInputRange, AnalogInputMode,
 import pygame
 import RPi.GPIO as GPIO
 from scipy.signal import butter, sosfiltfilt
+import traceback
 
 
 ### Initialize boards
@@ -166,22 +167,42 @@ class SnapCoach_UI(QtWidgets.QMainWindow):
         self.pw_rechts_moment.setTitle("Right Hand - Moment", color="k", size="12pt")
 
         # --- CoP ---
-        # CoP plots show trajectory (CoP_x vs CoP_y), not time series
-        self.pw_links_cop.setLabel('left', 'CoP_y', units='mm', **label_style)
-        self.pw_links_cop.setLabel('bottom', 'CoP_x', units='mm', **label_style)
-        self.pw_links_cop.setTitle("Left Hand - CoP Trajectory", color="k", size="12pt")
+        # Simulate the player's view: two tall vertical plates side by side
+        for pw in [self.pw_links_cop, self.pw_rechts_cop]:
+            pw.hideButtons()
+            pw.showAxis('left', False)
+            pw.showAxis('bottom', False)
+            # Minimize internal margins so the plate fills the widget
+            pw.getPlotItem().setContentsMargins(0, 0, 0, 0)
+            pw.getPlotItem().getViewBox().setDefaultPadding(0)
+        # No pyqtgraph title — we draw the title inside the ViewBox as a TextItem
+        for pw in [self.pw_links_cop, self.pw_rechts_cop]:
+            pw.setTitle("")
+            pi = pw.getPlotItem()
+            pi.titleLabel.hide()
+            layout = pi.layout
+            layout.setContentsMargins(0, 0, 0, 0)
+            layout.setSpacing(0)
+            for row in range(layout.rowCount()):
+                if row != 2:
+                    layout.setRowFixedHeight(row, 0)
+            for axis_name in ['top', 'bottom', 'left', 'right']:
+                ax = pi.getAxis(axis_name)
+                ax.setHeight(0)
+                ax.setWidth(0)
 
-        self.pw_rechts_cop.setLabel('left', 'CoP_y', units='mm', **label_style)
-        self.pw_rechts_cop.setLabel('bottom', 'CoP_x', units='mm', **label_style)
-        self.pw_rechts_cop.setTitle("Right Hand - CoP Trajectory", color="k", size="12pt")
+        # Large plates, 0px gap — moved up for better vertical centering
+        self.plot_links_cop.setGeometry(30, 32, 270, 545)
+        self.plot_rechts_cop.setGeometry(300, 32, 270, 545)
 
-        # Center both CoP plots side by side (no gap — "pegadas")
-        # Two plots of w=571 each → total=1142px, display=1280px
-        # Symmetric margin: (1280 - 1142) / 2 ≈ 69px
-        self.plot_links_cop.setGeometry(69, 50, 571, 291)
-        self.plot_rechts_cop.setGeometry(640, 50, 571, 291)
+        # --- Set fixed axes and plate boundary at startup ---
+        self._init_cop_plate_view(self.pw_links_cop, title="Left Hand")
+        self._init_cop_plate_view(self.pw_rechts_cop, title="Right Hand")
 
-        ### Reconfigure CoP table for expanded metrics (overrides UI file settings)
+        ### Reconfigure CoP table: vertically centered with the plots
+        # Plots: y=32..577 → center=305. Table h=280 → y=305-140=165
+        from PyQt6.QtWidgets import QHeaderView
+        self.tabelle_cop.setGeometry(620, 165, 450, 280)
         self.tabelle_cop.clear()
         self.tabelle_cop.setRowCount(7)
         self.tabelle_cop.setColumnCount(3)
@@ -189,6 +210,8 @@ class SnapCoach_UI(QtWidgets.QMainWindow):
         metric_labels = ["Std Dev X", "Std Dev Y", "Mean X", "Mean Y",
                          "Range X", "Range Y", "Ellipse Area"]
         self.tabelle_cop.setVerticalHeaderLabels(metric_labels)
+        self.tabelle_cop.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
+        self.tabelle_cop.verticalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
         # Make headers bold
         for i in range(3):
             item = self.tabelle_cop.horizontalHeaderItem(i)
@@ -197,11 +220,20 @@ class SnapCoach_UI(QtWidgets.QMainWindow):
                 font.setBold(True)
                 item.setFont(font)
 
+        ### Force and Moment tables: Stretch columns + centered headers
+        self.tabelle_kraft.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
+        self.tabelle_moment.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
+        # Merge the "Force (N)" / "Moment (Nm)" header across all 3 columns visually
+        self.tabelle_kraft.setHorizontalHeaderLabels(["", "Force (N)", ""])
+        self.tabelle_moment.setHorizontalHeaderLabels(["", "Moment (Nm)", ""])
+
         ### Reconfigure reaction tables to include force impulse columns
+
         # tabelle_reaktion_li_re: add Impulse 0–1s and Total Impulse columns
         self.tabelle_reaktion_li_re.setColumnCount(3)
         self.tabelle_reaktion_li_re.setHorizontalHeaderLabels(
             ["Movement Time (s)", "Impulse 0–1s (N·s)", "Total Impulse (N·s)"])
+        self.tabelle_reaktion_li_re.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
         for i in range(3):
             item = self.tabelle_reaktion_li_re.horizontalHeaderItem(i)
             if item:
@@ -213,6 +245,7 @@ class SnapCoach_UI(QtWidgets.QMainWindow):
         self.tabelle_reaktion_durchschnitt.setColumnCount(3)
         self.tabelle_reaktion_durchschnitt.setHorizontalHeaderLabels(
             ["Movement Time (s)", "Impulse 0–1s (N·s)", "Total Impulse (N·s)"])
+        self.tabelle_reaktion_durchschnitt.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
         for i in range(3):
             item = self.tabelle_reaktion_durchschnitt.horizontalHeaderItem(i)
             if item:
@@ -227,6 +260,32 @@ class SnapCoach_UI(QtWidgets.QMainWindow):
 
         # 0 = First tab, 1 = Second tab --> Set Control tab as default
         self.tabWidget.setCurrentIndex(0)
+
+    def _init_cop_plate_view(self, pw_cop, title=""):
+        """Set axes to exact plate dimensions, draw plate boundary, and add title."""
+        # FP4060: 400 × 600 mm → ±200 × ±300
+        # Extend Y range slightly above 300 to fit the title text inside the view
+        pw_cop.setAspectLocked(True, ratio=1.0)
+        pw_cop.setXRange(-200, 200, padding=0.02)
+        pw_cop.setYRange(-300, 340, padding=0.0)
+        pw_cop.enableAutoRange(False)
+        # Light gray fill for plate area
+        top_edge = pg.PlotCurveItem(x=[-200, 200], y=[300, 300], pen=None)
+        bot_edge = pg.PlotCurveItem(x=[-200, 200], y=[-300, -300], pen=None)
+        plate_fill = pg.FillBetweenItem(top_edge, bot_edge, brush=pg.mkBrush(230, 230, 230, 100))
+        plate_fill.setZValue(-10)
+        pw_cop.addItem(plate_fill)
+        # Solid gray border (no legend entry)
+        plate_rect_x = [-200, 200, 200, -200, -200]
+        plate_rect_y = [-300, -300, 300, 300, -300]
+        pen_plate = pg.mkPen(color='#aaaaaa', width=1.5)
+        pw_cop.plot(plate_rect_x, plate_rect_y, pen=pen_plate)
+        # Title as TextItem inside the ViewBox, just above the plate top edge
+        if title:
+            text_item = pg.TextItem(title, color='k', anchor=(0.5, 1.0))
+            text_item.setFont(pg.QtGui.QFont("sans-serif", 11, pg.QtGui.QFont.Weight.Bold))
+            text_item.setPos(0, 330)  # x=0 (center), y=330 (just above plate top at 300)
+            pw_cop.addItem(text_item)
 
     """--------------------------------------------------------------------------------------------------------------------------------------------------------------"""
     def starte_messung(self):
@@ -807,6 +866,48 @@ class SnapCoach_UI(QtWidgets.QMainWindow):
             self.pw_rechts_moment.plot(zeit, data_phys[:, 11], pen=pen_y, name="My")
             self.pw_rechts_moment.plot(zeit, data_phys[:, 12], pen=pen_z, name="Mz")
 
+            # --- IMPULSE SHADING on Force plots (1st second after contact) ---
+            # Visualise the area under the Fz curve that counts for the
+            # "Impulse 0–1 s" metric: shaded region from contact onset to
+            # onset + 1 s, plus a dashed vertical line at the 1-s mark.
+            fz_thr_shade = 15.0  # N — same threshold used everywhere
+            sampling_rate_shade = self.par_frequenz.value()
+            samples_1s_shade = int(sampling_rate_shade)
+
+            for pw_kraft, fz_col in [
+                (self.pw_links_kraft, 3),
+                (self.pw_rechts_kraft, 9),
+            ]:
+                fz_data = data_phys[:, fz_col]
+                contact_idx = np.where(fz_data > fz_thr_shade)[0]
+                if len(contact_idx) > 0:
+                    onset = contact_idx[0]
+                    offset = contact_idx[-1]
+                    end_1s = min(onset + samples_1s_shade, offset + 1, len(fz_data))
+
+                    # Shaded fill between Fz and zero for the 1-s window
+                    t_shade = zeit[onset:end_1s]
+                    fz_shade = fz_data[onset:end_1s]
+                    zero_line = np.zeros_like(fz_shade)
+
+                    curve_top = pg.PlotCurveItem(x=t_shade, y=fz_shade, pen=None)
+                    curve_bot = pg.PlotCurveItem(x=t_shade, y=zero_line, pen=None)
+                    fill = pg.FillBetweenItem(
+                        curve_top, curve_bot,
+                        brush=pg.mkBrush(180, 180, 180, 80)  # light gray, semi-transparent
+                    )
+                    fill.setZValue(-5)  # behind the data curves
+                    pw_kraft.addItem(fill)
+
+                    # Dashed vertical line at the 1-s boundary
+                    t_1s = zeit[end_1s - 1] if end_1s > onset else zeit[onset]
+                    vline = pg.InfiniteLine(
+                        pos=t_1s, angle=90,
+                        pen=pg.mkPen(color='#999999', width=1.5,
+                                     style=Qt.PenStyle.DashLine)
+                    )
+                    pw_kraft.addItem(vline)
+
             # Adjust zoom
             for pw in [self.pw_links_kraft, self.pw_rechts_kraft, self.pw_links_moment, self.pw_rechts_moment]:
                 pw.autoRange()
@@ -851,6 +952,7 @@ class SnapCoach_UI(QtWidgets.QMainWindow):
             self.tabelle_moment.setItem(2, 2, QtWidgets.QTableWidgetItem(f"Max.: {r_mz_max:.1f}     Min.: {r_mz_min:.1f}"))
 
             ### --- CALCULATE Movement Time ---
+            print("[DEBUG] Starting Movement Time calculation...")
             reaktion_links, text_links, reaktion_rechts, text_rechts = self.Berechne_Movement_Time(data_phys)
 
             # --- TABLE: tabelle_reaktion_li_re FILL ---
@@ -873,6 +975,7 @@ class SnapCoach_UI(QtWidgets.QMainWindow):
             self.tabelle_reaktion_durchschnitt.setItem(0, 0, QtWidgets.QTableWidgetItem(text_durchschnitt))
             self.tabelle_reaktion_durchschnitt.setItem(1, 0, QtWidgets.QTableWidgetItem(text_differenz))
 
+            print("[DEBUG] Starting Force Impulse calculation...")
             ### --- CALCULATE FORCE IMPULSE (∫Fz·dt) ---
             # Two metrics per hand:
             #   1) Impulse 0–1s: integral of Fz from contact onset to 1 second after onset
@@ -949,7 +1052,10 @@ class SnapCoach_UI(QtWidgets.QMainWindow):
                 self.tabelle_reaktion_durchschnitt.setItem(0, 2, QtWidgets.QTableWidgetItem("N/A"))
                 self.tabelle_reaktion_durchschnitt.setItem(1, 2, QtWidgets.QTableWidgetItem("N/A"))
 
+            print("[DEBUG] Movement Time / Impulse section completed.")
+
             ### --- CALCULATE AND PLOT CoP ---
+            print("[DEBUG] Starting CoP calculation...")
             # Full Bertec CoP formulas (Force Plate Systems User Manual, p.25):
             # CoP_x = (-h·Fx - My) / Fz,  CoP_y = (-h·Fy + Mx) / Fz
             # where h = padding thickness above plate surface (self.h_pad, in meters)
@@ -982,9 +1088,11 @@ class SnapCoach_UI(QtWidgets.QMainWindow):
             r_cop_x[r_valid] = ((-self.h_pad * r_fx[r_valid] - r_my[r_valid]) / r_fz[r_valid]) * 1000.0  # mm
             r_cop_y[r_valid] = ((-self.h_pad * r_fy[r_valid] + r_mx[r_valid]) / r_fz[r_valid]) * 1000.0  # mm
 
-            # Clear previous CoP plots
+            # Clear previous CoP plots and redraw plate boundary
             self.pw_links_cop.clear()
             self.pw_rechts_cop.clear()
+            self._init_cop_plate_view(self.pw_links_cop, title="Left Hand")
+            self._init_cop_plate_view(self.pw_rechts_cop, title="Right Hand")
 
             # Plot CoP trajectories (CoP_x vs CoP_y, not vs time)
             # Blue for left hand, red for right hand
@@ -995,6 +1103,16 @@ class SnapCoach_UI(QtWidgets.QMainWindow):
             # Filter out NaN for plotting
             l_mask = ~np.isnan(l_cop_x)
             r_mask = ~np.isnan(r_cop_x)
+
+            # --- DEBUG: CoP diagnostic output (view in terminal) ---
+            print(f"[DEBUG CoP] Left valid points: {np.sum(l_mask)}, Right valid points: {np.sum(r_mask)}")
+            if np.any(l_mask):
+                print(f"[DEBUG CoP] Left CoP_x range: {np.min(l_cop_x[l_mask]):.1f} to {np.max(l_cop_x[l_mask]):.1f} mm")
+                print(f"[DEBUG CoP] Left CoP_y range: {np.min(l_cop_y[l_mask]):.1f} to {np.max(l_cop_y[l_mask]):.1f} mm")
+            if np.any(r_mask):
+                print(f"[DEBUG CoP] Right CoP_x range: {np.min(r_cop_x[r_mask]):.1f} to {np.max(r_cop_x[r_mask]):.1f} mm")
+                print(f"[DEBUG CoP] Right CoP_y range: {np.min(r_cop_y[r_mask]):.1f} to {np.max(r_cop_y[r_mask]):.1f} mm")
+            print(f"[DEBUG CoP] Left Fz max: {np.max(np.abs(l_fz)):.1f} N, Right Fz max: {np.max(np.abs(r_fz)):.1f} N")
 
             if np.any(l_mask):
                 self.pw_links_cop.plot(l_cop_x[l_mask], l_cop_y[l_mask], pen=pen_cop_left, name="CoP")
@@ -1017,29 +1135,8 @@ class SnapCoach_UI(QtWidgets.QMainWindow):
                     name="Impact"
                 )
 
-            # Set equal aspect ratio for trajectory plots
-            self.pw_links_cop.setAspectLocked(True)
-            self.pw_rechts_cop.setAspectLocked(True)
-
-            # --- TASK 2: Fixed axes to FP4060 plate dimensions ---
-            # FP4060: 400 × 600 mm → CoP_x: ±200 mm, CoP_y: ±300 mm
-            # Origin (0,0) at geometric center of each plate
-            for pw_cop in [self.pw_links_cop, self.pw_rechts_cop]:
-                pw_cop.setXRange(-200, 200, padding=0)
-                pw_cop.setYRange(-300, 300, padding=0)
-                pw_cop.enableAutoRange(False)
-                # Add plate boundary: light gray fill + dashed border
-                # Fill: use FillBetweenItem between top and bottom edges
-                top_edge = pg.PlotCurveItem(x=[-200, 200], y=[300, 300], pen=None)
-                bot_edge = pg.PlotCurveItem(x=[-200, 200], y=[-300, -300], pen=None)
-                plate_fill = pg.FillBetweenItem(top_edge, bot_edge, brush=pg.mkBrush(240, 240, 240, 80))
-                plate_fill.setZValue(-10)  # behind CoP data
-                pw_cop.addItem(plate_fill)
-                # Border: dashed gray rectangle
-                plate_rect_x = [-200, 200, 200, -200, -200]
-                plate_rect_y = [-300, -300, 300, 300, -300]
-                pen_plate = pg.mkPen(color='#888888', width=1.5, style=Qt.PenStyle.DashLine)
-                pw_cop.plot(plate_rect_x, plate_rect_y, pen=pen_plate, name="Plate")
+            # Plate boundary and fixed axes are already drawn by _init_cop_plate_view
+            # (called right after clear() above)
 
             ### --- FILL CoP TABLE (7 rows × 3 columns) ---
             # Rows: Std Dev X, Std Dev Y, Mean X, Mean Y, Range X, Range Y, Ellipse Area
@@ -1134,6 +1231,32 @@ class SnapCoach_UI(QtWidgets.QMainWindow):
             self.tabelle_cop.setItem(6, 1, QtWidgets.QTableWidgetItem(fmt(r_ellipse)))
             self.tabelle_cop.setItem(6, 2, QtWidgets.QTableWidgetItem(ai_pct(l_ellipse, r_ellipse)))
 
+            print("[DEBUG CoP] CoP section completed successfully.")
+
+            # --- Save tab screenshots if requested ---
+            if (hasattr(self, 'check_save_screenshots')
+                    and self.check_save_screenshots.isChecked()
+                    and self.soll_speichern
+                    and self.aktueller_dateiname):
+                try:
+                    import os
+                    base_path = self.aktueller_dateiname.replace('.csv', '')
+                    # Ensure directory exists
+                    os.makedirs(os.path.dirname(base_path) if os.path.dirname(base_path) else '.', exist_ok=True)
+
+                    # Switch to Force Data tab and capture
+                    self.tabWidget_2.setCurrentIndex(0)
+                    QtWidgets.QApplication.processEvents()
+                    self.tabWidget_2.currentWidget().grab().save(f"{base_path}_ForceData.png")
+
+                    # Switch to CoP tab and capture
+                    self.tabWidget_2.setCurrentIndex(2)
+                    QtWidgets.QApplication.processEvents()
+                    self.tabWidget_2.currentWidget().grab().save(f"{base_path}_CoP.png")
+
+                    print(f"[INFO] Screenshots saved: {base_path}_ForceData.png, {base_path}_CoP.png")
+                except Exception as e:
+                    print(f"[WARNING] Could not save screenshots: {e}")
 
             # Lock UI for changes until "New Measurement" is pressed
             self.set_ui_enabled(False)
