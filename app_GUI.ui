@@ -528,7 +528,7 @@ font-weight: bold; /* Wenn es fett gedruckt sein soll */</string>
          <property name="geometry">
           <rect>
            <x>20</x>
-           <y>373</y>
+           <y>390</y>
            <width>71</width>
            <height>30</height>
           </rect>
@@ -552,7 +552,7 @@ font-weight: bold; /* Wenn es fett gedruckt sein soll */</string>
          <property name="geometry">
           <rect>
            <x>20</x>
-           <y>410</y>
+           <y>430</y>
            <width>221</width>
            <height>30</height>
           </rect>
@@ -572,48 +572,13 @@ font-weight: bold; /* Wenn es fett gedruckt sein soll */</string>
           </size>
          </property>
         </widget>
-        <widget class="QCheckBox" name="check_save_screenshots">
-         <property name="geometry">
-          <rect>
-           <x>40</x>
-           <y>445</y>
-           <width>301</width>
-           <height>28</height>
-          </rect>
-         </property>
-         <property name="font">
-          <font>
-           <pointsize>11</pointsize>
-          </font>
-         </property>
-         <property name="styleSheet">
-          <string notr="true">QCheckBox::indicator {
-    width: 18px;
-    height: 18px;
-    border: 2px solid #0078d7;
-    border-radius: 3px;
-    background-color: white;
-}
-QCheckBox::indicator:checked {
-    background-color: #0078d7;
-    image: none;
-}
-QCheckBox {
-    spacing: 8px;
-    color: #333333;
-}</string>
-         </property>
-         <property name="text">
-          <string>Save tab screenshots (PNG)</string>
-         </property>
-        </widget>
         <widget class="QLineEdit" name="box_art">
          <property name="geometry">
           <rect>
            <x>100</x>
-           <y>370</y>
+           <y>380</y>
            <width>151</width>
-           <height>35</height>
+           <height>51</height>
           </rect>
          </property>
          <property name="styleSheet">
@@ -630,9 +595,9 @@ QCheckBox {
          <property name="geometry">
           <rect>
            <x>280</x>
-           <y>370</y>
+           <y>380</y>
            <width>161</width>
-           <height>35</height>
+           <height>51</height>
           </rect>
          </property>
          <property name="styleSheet">
@@ -752,7 +717,7 @@ QCheckBox {
          <property name="geometry">
           <rect>
            <x>280</x>
-           <y>353</y>
+           <y>360</y>
            <width>131</width>
            <height>16</height>
           </rect>
@@ -775,7 +740,7 @@ color: #333333; /* Ein dunkles Grau/Schwarz für die Lesbarkeit */
          <property name="geometry">
           <rect>
            <x>100</x>
-           <y>353</y>
+           <y>360</y>
            <width>131</width>
            <height>16</height>
           </rect>
@@ -798,7 +763,7 @@ color: #333333; /* Ein dunkles Grau/Schwarz für die Lesbarkeit */
          <property name="geometry">
           <rect>
            <x>530</x>
-           <y>370</y>
+           <y>380</y>
            <width>340</width>
            <height>60</height>
           </rect>
@@ -944,7 +909,7 @@ QPushButton:hover {
          <property name="geometry">
           <rect>
            <x>20</x>
-           <y>482</y>
+           <y>480</y>
            <width>501</width>
            <height>31</height>
           </rect>
@@ -968,7 +933,7 @@ font-weight: bold; /* Wenn es fett gedruckt sein soll */</string>
          <property name="geometry">
           <rect>
            <x>20</x>
-           <y>516</y>
+           <y>520</y>
            <width>71</width>
            <height>30</height>
           </rect>
@@ -992,7 +957,7 @@ font-weight: bold; /* Wenn es fett gedruckt sein soll */</string>
          <property name="geometry">
           <rect>
            <x>20</x>
-           <y>548</y>
+           <y>560</y>
            <width>221</width>
            <height>30</height>
           </rect>
@@ -1016,7 +981,7 @@ font-weight: bold; /* Wenn es fett gedruckt sein soll */</string>
          <property name="geometry">
           <rect>
            <x>530</x>
-           <y>445</y>
+           <y>460</y>
            <width>340</width>
            <height>60</height>
           </rect>
@@ -1035,6 +1000,24 @@ font-weight: bold; /* Wenn es fett gedruckt sein soll */</string>
          </property>
          <property name="wordWrap">
           <bool>true</bool>
+         </property>
+        </widget>
+        <widget class="QCheckBox" name="check_save_screenshots">
+         <property name="geometry">
+          <rect>
+           <x>20</x>
+           <y>600</y>
+           <width>280</width>
+           <height>30</height>
+          </rect>
+         </property>
+         <property name="font">
+          <font>
+           <pointsize>10</pointsize>
+          </font>
+         </property>
+         <property name="text">
+          <string>Save tab screenshots (PNG)</string>
          </property>
         </widget>
         <zorder>akustisch</zorder>
@@ -1404,9 +1387,9 @@ font-weight: bold; /* Wenn es fett gedruckt sein soll */</string>
           <property name="geometry">
            <rect>
             <x>20</x>
-            <y>5</y>
+            <y>10</y>
             <width>571</width>
-            <height>25</height>
+            <height>31</height>
            </rect>
           </property>
           <property name="font">
@@ -1427,10 +1410,10 @@ font-weight: bold;</string>
          <widget class="QWidget" name="plot_links_cop" native="true">
           <property name="geometry">
            <rect>
-            <x>20</x>
-            <y>50</y>
-            <width>571</width>
-            <height>291</height>
+            <x>30</x>
+            <y>10</y>
+            <width>270</width>
+            <height>545</height>
            </rect>
           </property>
           <property name="styleSheet">
@@ -1440,10 +1423,10 @@ font-weight: bold;</string>
          <widget class="QWidget" name="plot_rechts_cop" native="true">
           <property name="geometry">
            <rect>
-            <x>650</x>
-            <y>50</y>
-            <width>571</width>
-            <height>291</height>
+            <x>300</x>
+            <y>10</y>
+            <width>270</width>
+            <height>545</height>
            </rect>
           </property>
           <property name="styleSheet">
@@ -1453,10 +1436,10 @@ font-weight: bold;</string>
          <widget class="QTableWidget" name="tabelle_cop">
           <property name="geometry">
            <rect>
-            <x>20</x>
-            <y>355</y>
-            <width>641</width>
-            <height>210</height>
+            <x>610</x>
+            <y>100</y>
+            <width>450</width>
+            <height>280</height>
            </rect>
           </property>
           <property name="styleSheet">
@@ -1623,32 +1606,12 @@ color: #000000; /* Ein dunkles Grau/Schwarz für die Lesbarkeit */
            <string/>
           </property>
          </widget>
-         <widget class="QLabel" name="label_table_li_re">
-          <property name="geometry">
-           <rect>
-            <x>20</x>
-            <y>100</y>
-            <width>300</width>
-            <height>25</height>
-           </rect>
-          </property>
-          <property name="font">
-           <font>
-            <pointsize>10</pointsize>
-            <weight>75</weight>
-            <bold>true</bold>
-           </font>
-          </property>
-          <property name="text">
-           <string>Per Hand</string>
-          </property>
-         </widget>
          <widget class="QTableWidget" name="tabelle_reaktion_li_re">
           <property name="geometry">
            <rect>
             <x>20</x>
-            <y>125</y>
-            <width>1230</width>
+            <y>140</y>
+            <width>251</width>
             <height>111</height>
            </rect>
           </property>
@@ -1689,32 +1652,12 @@ color: #000000; /* Ein dunkles Grau/Schwarz für die Lesbarkeit */
            </property>
           </column>
          </widget>
-         <widget class="QLabel" name="label_table_avg">
-          <property name="geometry">
-           <rect>
-            <x>20</x>
-            <y>250</y>
-            <width>300</width>
-            <height>25</height>
-           </rect>
-          </property>
-          <property name="font">
-           <font>
-            <pointsize>10</pointsize>
-            <weight>75</weight>
-            <bold>true</bold>
-           </font>
-          </property>
-          <property name="text">
-           <string>Average / Difference</string>
-          </property>
-         </widget>
          <widget class="QTableWidget" name="tabelle_reaktion_durchschnitt">
           <property name="geometry">
            <rect>
-            <x>20</x>
-            <y>275</y>
-            <width>1230</width>
+            <x>330</x>
+            <y>140</y>
+            <width>351</width>
             <height>111</height>
            </rect>
           </property>
